@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Panel</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="container">
+    <div class="topbar">
+      <h1>Admin Panel</h1>
+      <button class="secondary" id="logoutBtn">Logout</button>
+    </div>
+
+    <div id="msg"></div>
+
+    <div class="grid grid-3">
+      <div class="card"><h3>Total Bookings</h3><p id="totalBookings">0</p></div>
+      <div class="card"><h3>Active Stations</h3><p id="activeStations">0</p></div>
+      <div class="card"><h3>Total Energy Used (kWh)</h3><p id="totalEnergy">0</p></div>
+    </div>
+
+    <div class="card">
+      <h2>Add / Edit Charging Station</h2>
+      <form id="stationForm">
+        <input type="hidden" id="stationId" />
+        <input type="text" id="stationName" placeholder="Station Name" required />
+        <input type="text" id="stationLocation" placeholder="Location" required />
+        <input type="number" id="stationSlots" placeholder="Total Slots" min="1" required />
+        <button type="submit">Save Station</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2>Stations</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Name</th>
+            <th>Location</th>
+            <th>Slots</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="stationRows"></tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>All Bookings</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>User</th>
+            <th>Email</th>
+            <th>Station</th>
+            <th>Date</th>
+            <th>Time</th>
+            <th>Status</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="bookingRows"></tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>Charging Usage Logs</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Booking ID</th>
+            <th>User</th>
+            <th>Station</th>
+            <th>Energy (kWh)</th>
+            <th>Start</th>
+            <th>End</th>
+          </tr>
+        </thead>
+        <tbody id="logRows"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+  <script>
+    const msg = document.getElementById('msg');
+    const stationRows = document.getElementById('stationRows');
+    const bookingRows = document.getElementById('bookingRows');
+    const logRows = document.getElementById('logRows');
+
+    async function init() {
+      const me = await api('/api/auth/me');
+      if (me.error || me.role !== 'admin') {
+        window.location.href = '/login.html';
+        return;
+      }
+
+      await loadDashboard();
+      await loadStations();
+      await loadBookings();
+      await loadLogs();
+    }
+
+    async function loadDashboard() {
+      const data = await api('/api/admin/dashboard');
+      document.getElementById('totalBookings').textContent = data.total_bookings ?? 0;
+      document.getElementById('activeStations').textContent = data.active_stations ?? 0;
+      document.getElementById('totalEnergy').textContent = data.total_energy_used ?? 0;
+    }
+
+    async function loadStations() {
+      const stations = await api('/api/stations');
+      stationRows.innerHTML = '';
+      stations.forEach((s) => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td>${s.id}</td>
+          <td>${s.station_name}</td>
+          <td>${s.location}</td>
+          <td>${s.total_slots}</td>
+          <td>
+            <button class="secondary" data-edit-id="${s.id}" data-edit-name="${encodeURIComponent(s.station_name)}" data-edit-location="${encodeURIComponent(s.location)}" data-edit-slots="${s.total_slots}">Edit</button>
+            <button class="danger" data-delete='${s.id}'>Delete</button>
+          </td>
+        `;
+        stationRows.appendChild(tr);
+      });
+    }
+
+    async function loadBookings() {
+      const bookings = await api('/api/admin/bookings');
+      if (!Array.isArray(bookings)) {
+        showMessage(msg, bookings.error || 'Failed to load bookings.', true);
+        bookingRows.innerHTML = '';
+        return;
+      }
+      bookingRows.innerHTML = '';
+      bookings.forEach((b) => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td>${b.id}</td>
+          <td>${b.user_name}</td>
+          <td>${b.email}</td>
+          <td>${b.station_name}</td>
+          <td>${b.booking_date}</td>
+          <td>${b.start_time.slice(0,5)} - ${b.end_time.slice(0,5)}</td>
+          <td>${b.status}</td>
+          <td>
+            <button class="secondary" data-approve='${b.id}'>Approve</button>
+            <button class="secondary" data-complete='${b.id}'>Complete</button>
+            <button class="danger" data-cancel='${b.id}'>Cancel</button>
+          </td>
+        `;
+        bookingRows.appendChild(tr);
+      });
+    }
+
+    async function loadLogs() {
+      const logs = await api('/api/admin/logs');
+      if (!Array.isArray(logs)) {
+        showMessage(msg, logs.error || 'Failed to load logs.', true);
+        logRows.innerHTML = '';
+        return;
+      }
+      logRows.innerHTML = '';
+      logs.forEach((l) => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td>${l.id}</td>
+          <td>${l.booking_id}</td>
+          <td>${l.user_name}</td>
+          <td>${l.station_name}</td>
+          <td>${l.energy_used_kwh}</td>
+          <td>${l.charging_start}</td>
+          <td>${l.charging_end}</td>
+        `;
+        logRows.appendChild(tr);
+      });
+    }
+
+    document.getElementById('stationForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const id = document.getElementById('stationId').value;
+      const payload = {
+        station_name: document.getElementById('stationName').value,
+        location: document.getElementById('stationLocation').value,
+        total_slots: Number(document.getElementById('stationSlots').value)
+      };
+
+      const result = id
+        ? await api(`/api/stations/${id}`, 'PUT', payload)
+        : await api('/api/stations', 'POST', payload);
+
+      if (result.error) {
+        showMessage(msg, result.error, true);
+        return;
+      }
+      showMessage(msg, 'Station saved successfully.');
+      document.getElementById('stationForm').reset();
+      document.getElementById('stationId').value = '';
+      await loadStations();
+      await loadDashboard();
+    });
+
+    stationRows.addEventListener('click', async (e) => {
+      const editId = e.target.dataset.editId;
+      const deleteId = e.target.dataset.delete;
+
+      if (editId) {
+        document.getElementById('stationId').value = editId;
+        document.getElementById('stationName').value = decodeURIComponent(e.target.dataset.editName);
+        document.getElementById('stationLocation').value = decodeURIComponent(e.target.dataset.editLocation);
+        document.getElementById('stationSlots').value = e.target.dataset.editSlots;
+        return;
+      }
+
+      if (deleteId) {
+        const result = await api(`/api/stations/${deleteId}`, 'DELETE');
+        if (result.error) {
+          showMessage(msg, result.error, true);
+          return;
+        }
+        showMessage(msg, 'Station deleted.');
+        await loadStations();
+        await loadDashboard();
+      }
+    });
+
+    bookingRows.addEventListener('click', async (e) => {
+      let response;
+      if (e.target.dataset.approve) {
+        response = await api(`/api/admin/bookings/${e.target.dataset.approve}/approve`, 'PUT');
+      } else if (e.target.dataset.complete) {
+        response = await api(`/api/admin/bookings/${e.target.dataset.complete}/status`, 'PUT', { status: 'completed' });
+      } else if (e.target.dataset.cancel) {
+        response = await api(`/api/bookings/${e.target.dataset.cancel}/cancel`, 'PUT');
+      }
+
+      if (!response) return;
+      if (response.error) {
+        showMessage(msg, response.error, true);
+        return;
+      }
+      showMessage(msg, 'Booking updated successfully.');
+      await loadBookings();
+      await loadDashboard();
+    });
+
+    document.getElementById('logoutBtn').addEventListener('click', async () => {
+      await api('/api/auth/logout', 'POST');
+      window.location.href = '/login.html';
+    });
+
+    init();
+  </script>
+</body>
+</html>

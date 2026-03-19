@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>User Dashboard</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="container">
+    <div class="topbar">
+      <h1>User Dashboard</h1>
+      <button class="secondary" id="logoutBtn">Logout</button>
+    </div>
+
+    <div id="msg"></div>
+
+    <div class="card">
+      <h2>Book Charging Slot</h2>
+      <form id="bookingForm">
+        <select id="station" required></select>
+        <input type="date" id="bookingDate" required />
+        <select id="timeSlot" required>
+          <option value="">Select time slot</option>
+        </select>
+        <button type="submit">Book Slot</button>
+      </form>
+      <p class="small">Choose station and date to view available 1-hour slots (06:00 - 22:00).</p>
+    </div>
+
+    <div class="card">
+      <h2>My Booking History</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Station</th>
+            <th>Location</th>
+            <th>Date</th>
+            <th>Start</th>
+            <th>End</th>
+            <th>Status</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody id="bookingRows"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+  <script>
+    const msg = document.getElementById('msg');
+    const stationSelect = document.getElementById('station');
+    const bookingDate = document.getElementById('bookingDate');
+    const slotSelect = document.getElementById('timeSlot');
+    const bookingRows = document.getElementById('bookingRows');
+
+    async function init() {
+      const me = await api('/api/auth/me');
+      if (me.error || me.role !== 'user') {
+        window.location.href = '/login.html';
+        return;
+      }
+      await loadStations();
+      await loadBookings();
+    }
+
+    async function loadStations() {
+      const stations = await api('/api/stations');
+      stationSelect.innerHTML = '<option value="">Select station</option>';
+      stations.forEach((s) => {
+        const option = document.createElement('option');
+        option.value = s.id;
+        option.textContent = `${s.station_name} (${s.location}) - Slots: ${s.total_slots}`;
+        stationSelect.appendChild(option);
+      });
+    }
+
+    async function loadAvailableSlots() {
+      const stationId = stationSelect.value;
+      const date = bookingDate.value;
+      slotSelect.innerHTML = '<option value="">Select time slot</option>';
+      if (!stationId || !date) return;
+
+      const slots = await api(`/api/stations/${stationId}/availability?date=${date}`);
+      if (!Array.isArray(slots)) {
+        showMessage(document.getElementById('msg'), slots.error || 'Failed to load slots.', true);
+        return;
+      }
+      slots.filter(s => s.available).forEach((s) => {
+        const option = document.createElement('option');
+        option.value = `${s.start_time}|${s.end_time}`;
+        option.textContent = `${s.start_time.slice(0, 5)} - ${s.end_time.slice(0, 5)}`;
+        slotSelect.appendChild(option);
+      });
+    }
+
+    async function loadBookings() {
+      const bookings = await api('/api/bookings/me');
+      if (!Array.isArray(bookings)) {
+        showMessage(document.getElementById('msg'), bookings.error || 'Failed to load bookings.', true);
+        bookingRows.innerHTML = '';
+        return;
+      }
+      bookingRows.innerHTML = '';
+      bookings.forEach((b) => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td>${b.id}</td>
+          <td>${b.station_name}</td>
+          <td>${b.location}</td>
+          <td>${b.booking_date}</td>
+          <td>${b.start_time.slice(0, 5)}</td>
+          <td>${b.end_time.slice(0, 5)}</td>
+          <td>${b.status}</td>
+          <td>${b.status !== 'cancelled' ? `<button class="danger" data-id="${b.id}">Cancel</button>` : '-'}</td>
+        `;
+        bookingRows.appendChild(tr);
+      });
+    }
+
+    document.getElementById('bookingForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      msg.innerHTML = '';
+
+      if (!slotSelect.value) {
+        showMessage(msg, 'Please select an available time slot.', true);
+        return;
+      }
+
+      const [start_time, end_time] = slotSelect.value.split('|');
+      const payload = {
+        station_id: Number(stationSelect.value),
+        booking_date: bookingDate.value,
+        start_time,
+        end_time
+      };
+      const result = await api('/api/bookings', 'POST', payload);
+      if (result.error) {
+        showMessage(msg, result.error, true);
+        return;
+      }
+      showMessage(msg, 'Booking created successfully.');
+      await loadAvailableSlots();
+      await loadBookings();
+    });
+
+    bookingRows.addEventListener('click', async (e) => {
+      const id = e.target.dataset.id;
+      if (!id) return;
+      const result = await api(`/api/bookings/${id}/cancel`, 'PUT');
+      if (result.error) {
+        showMessage(msg, result.error, true);
+        return;
+      }
+      showMessage(msg, 'Booking cancelled.');
+      await loadAvailableSlots();
+      await loadBookings();
+    });
+
+    stationSelect.addEventListener('change', loadAvailableSlots);
+    bookingDate.addEventListener('change', loadAvailableSlots);
+
+    document.getElementById('logoutBtn').addEventListener('click', async () => {
+      await api('/api/auth/logout', 'POST');
+      window.location.href = '/login.html';
+    });
+
+    init();
+  </script>
+</body>
+</html>
